@@ -1,0 +1,291 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import { useOutletContext } from 'react-router-dom';
+import Header from '../../components/common/Header';
+import Loader from '../../components/common/Loader';
+import { matchService } from '../../services/matchService';
+import { playerService } from '../../services/playerService';
+
+function formatResultLine(m) {
+  const inn1 = m.innings?.[0];
+  const inn2 = m.innings?.[1];
+  if (inn1 && inn2) {
+    if (m.winner_team_id) {
+      const firstIsWinner = Number(inn1.batting_team_id) === Number(m.winner_team_id);
+      const w = firstIsWinner ? inn1 : inn2;
+      const l = firstIsWinner ? inn2 : inn1;
+      return `${w.batting_team_name} ${w.total_runs}/${w.total_wickets} beat ${l.batting_team_name} ${l.total_runs}/${l.total_wickets}`;
+    }
+    return `${inn1.batting_team_name} ${inn1.total_runs}/${inn1.total_wickets} vs ${inn2.batting_team_name} ${inn2.total_runs}/${inn2.total_wickets}`;
+  }
+  return m.result_summary || `${m.team_a_name} vs ${m.team_b_name}`;
+}
+
+export default function MatchResults() {
+  const { tournamentSubtitle, liveMatch, refreshHeader } = useOutletContext();
+  const [matches, setMatches] = useState([]);
+  const [matchPlayers, setMatchPlayers] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  const [selectedMatchId, setSelectedMatchId] = useState('');
+  const [winnerTeamId, setWinnerTeamId] = useState('');
+  const [resultMargin, setResultMargin] = useState('');
+  const [resultType, setResultType] = useState('runs');
+  const [manOfTheMatch, setManOfTheMatch] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+
+  const loadMatches = useCallback(async () => {
+    try {
+      const res = await matchService.list();
+      const list = res.matches || [];
+      setMatches(list);
+      if (list.length) {
+        const preferred =
+          list.find((m) => m.status === 'Live') ||
+          list.find((m) => m.status === 'Upcoming') ||
+          list[0];
+        setSelectedMatchId((prev) => prev || String(preferred.id));
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadMatches();
+  }, [loadMatches]);
+
+  const selectedMatch = matches.find((m) => String(m.id) === String(selectedMatchId)) || null;
+
+  useEffect(() => {
+    if (!selectedMatch) return;
+    // Auto-suggest winner & margin if 2 innings are scored
+    const inn1 = selectedMatch.innings?.[0];
+    const inn2 = selectedMatch.innings?.[1];
+    if (inn1 && inn2) {
+      if (inn2.total_runs > inn1.total_runs) {
+        setWinnerTeamId(String(inn2.batting_team_id));
+        setResultType('wickets');
+        setResultMargin(String(Math.max(1, 10 - inn2.total_wickets)));
+      } else if (inn1.total_runs > inn2.total_runs) {
+        setWinnerTeamId(String(inn1.batting_team_id));
+        setResultType('runs');
+        setResultMargin(String(inn1.total_runs - inn2.total_runs));
+      } else {
+        setWinnerTeamId('');
+        setResultType('tie');
+        setResultMargin('');
+      }
+    } else {
+      setWinnerTeamId(String(selectedMatch.winner_team_id || selectedMatch.team_a_id));
+      setResultType(selectedMatch.result_type || 'runs');
+      setResultMargin(selectedMatch.result_margin ? String(selectedMatch.result_margin) : '');
+    }
+    setManOfTheMatch(selectedMatch.man_of_the_match || '');
+
+    Promise.all([
+      playerService.list({ teamId: selectedMatch.team_a_id }),
+      playerService.list({ teamId: selectedMatch.team_b_id }),
+    ])
+      .then(([aRes, bRes]) => {
+        setMatchPlayers([...(aRes.players || []), ...(bRes.players || [])]);
+      })
+      .catch(() => setMatchPlayers([]));
+  }, [selectedMatch]);
+
+  const handlePublish = async (e) => {
+    e.preventDefault();
+    if (!selectedMatchId) return;
+    setSaving(true);
+    setError('');
+    setMessage('');
+    try {
+      await matchService.declareResult(selectedMatchId, {
+        winnerTeamId: ['tie', 'no_result'].includes(resultType) ? null : Number(winnerTeamId),
+        resultMargin: ['tie', 'no_result', 'super_over'].includes(resultType)
+          ? null
+          : Number(resultMargin || 0),
+        resultType,
+        manOfTheMatch,
+      });
+      await loadMatches();
+      await refreshHeader();
+      setMessage('Match result published and points table updated.');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const declaredResults = matches
+    .filter((m) => m.status === 'Completed' || m.status === 'No Result')
+    .sort((a, b) => b.match_number - a.match_number || b.id - a.id);
+
+  return (
+    <div>
+      <Header subtitle={tournamentSubtitle} title="MATCH RESULT" liveMatch={liveMatch} />
+
+      {error && (
+        <div className="mb-4 px-4 py-3 rounded-xl bg-[#FCE7E6] text-[#9E241E] text-sm">
+          {error}
+        </div>
+      )}
+      {message && (
+        <div className="mb-4 px-4 py-3 rounded-xl bg-[#E2F0E8] text-[#1A5E3B] text-sm font-medium">
+          {message}
+        </div>
+      )}
+
+      {loading ? (
+        <Loader />
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <div className="lg:col-span-5 bg-white rounded-2xl border border-[#E5E7E1] p-6">
+            <h2 className="font-display text-lg font-extrabold uppercase tracking-wide text-[#141C17] mb-4">
+              DECLARE RESULT
+            </h2>
+
+            {!matches.length ? (
+              <p className="text-sm text-[#6B776E] py-8 text-center">
+                No fixtures available yet.
+              </p>
+            ) : (
+              <form onSubmit={handlePublish} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-[#2E3A33] mb-1.5">
+                    Match
+                  </label>
+                  <select
+                    value={selectedMatchId}
+                    onChange={(e) => setSelectedMatchId(e.target.value)}
+                    className="w-full bg-white border border-[#D8DDD8] rounded-xl px-3.5 py-2.5 text-sm"
+                  >
+                    {matches.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        Match {m.match_number} · {m.team_a_name} vs {m.team_b_name} ({m.status})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#2E3A33] mb-1.5">
+                    Winner
+                  </label>
+                  <select
+                    value={winnerTeamId}
+                    onChange={(e) => setWinnerTeamId(e.target.value)}
+                    disabled={['tie', 'no_result'].includes(resultType)}
+                    className="w-full bg-white border border-[#D8DDD8] rounded-xl px-3.5 py-2.5 text-sm disabled:bg-[#F3F4F0]"
+                  >
+                    {selectedMatch && (
+                      <>
+                        <option value={selectedMatch.team_a_id}>
+                          {selectedMatch.team_a_name}
+                        </option>
+                        <option value={selectedMatch.team_b_id}>
+                          {selectedMatch.team_b_name}
+                        </option>
+                      </>
+                    )}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#2E3A33] mb-1.5">
+                      Margin
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      disabled={['tie', 'no_result', 'super_over'].includes(resultType)}
+                      value={resultMargin}
+                      onChange={(e) => setResultMargin(e.target.value)}
+                      placeholder="12"
+                      className="w-full bg-white border border-[#D8DDD8] rounded-xl px-3.5 py-2.5 text-sm disabled:bg-[#F3F4F0]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#2E3A33] mb-1.5">
+                      By
+                    </label>
+                    <select
+                      value={resultType}
+                      onChange={(e) => setResultType(e.target.value)}
+                      className="w-full bg-white border border-[#D8DDD8] rounded-xl px-3.5 py-2.5 text-sm"
+                    >
+                      <option value="runs">runs</option>
+                      <option value="wickets">wickets</option>
+                      <option value="super_over">super over</option>
+                      <option value="tie">tie</option>
+                      <option value="no_result">no result</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#2E3A33] mb-1.5">
+                    Man of the Match
+                  </label>
+                  <input
+                    type="text"
+                    list="motm-players"
+                    value={manOfTheMatch}
+                    onChange={(e) => setManOfTheMatch(e.target.value)}
+                    placeholder="Player name"
+                    className="w-full bg-white border border-[#D8DDD8] rounded-xl px-3.5 py-2.5 text-sm"
+                  />
+                  <datalist id="motm-players">
+                    {matchPlayers.map((p) => (
+                      <option key={p.id} value={p.name} />
+                    ))}
+                  </datalist>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="w-full bg-[#165336] hover:bg-[#0E3B25] disabled:opacity-60 text-white font-semibold text-sm py-3 rounded-xl cursor-pointer"
+                >
+                  {saving ? 'Publishing...' : 'Publish result'}
+                </button>
+              </form>
+            )}
+          </div>
+
+          <div className="lg:col-span-7 bg-white rounded-2xl border border-[#E5E7E1] p-6">
+            <h2 className="font-display text-lg font-extrabold uppercase tracking-wide text-[#141C17] mb-4">
+              DECLARED RESULTS
+            </h2>
+
+            {!declaredResults.length ? (
+              <p className="text-sm text-[#6B776E] py-10 text-center">
+                No match results declared yet.
+              </p>
+            ) : (
+              <div className="divide-y divide-[#F1F3EE]">
+                {declaredResults.map((m) => (
+                  <div key={m.id} className="py-4 first:pt-0 last:pb-0">
+                    <p className="text-sm font-semibold text-[#141C17]">
+                      {formatResultLine(m)}
+                    </p>
+                    <p className="text-xs text-[#6B776E] mt-1">
+                      Match {m.match_number}
+                      {m.result_summary ? ` · ${m.result_summary}` : ''}
+                      {m.man_of_the_match ? ` · Man of the Match: ${m.man_of_the_match}` : ''}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
