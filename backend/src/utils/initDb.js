@@ -2,22 +2,53 @@ const fs = require('fs');
 const path = require('path');
 const mysql = require('mysql2/promise');
 require('dotenv').config({ path: path.resolve(__dirname, '../../.env') });
+const { getDbConfig } = require('../config/database');
 
 async function initDb() {
   const schemaPath = path.resolve(__dirname, '../../../database/schema.sql');
-  const sql = fs.readFileSync(schemaPath, 'utf8');
+  const rawSql = fs.readFileSync(schemaPath, 'utf8');
+  const config = getDbConfig();
+  const dbName = config.database || 'tpl_cricket';
+  const skipCreateDb =
+    process.env.DB_SKIP_CREATE_DB === 'true' ||
+    Boolean(process.env.MYSQLDATABASE || process.env.MYSQL_URL);
 
-  const connection = await mysql.createConnection({
-    host: process.env.DB_HOST || 'localhost',
-    port: Number(process.env.DB_PORT || 3306),
-    user: process.env.DB_USER || 'root',
-    password: process.env.DB_PASSWORD || '',
-    multipleStatements: true,
-  });
+  let sql = rawSql;
+  if (skipCreateDb) {
+    sql = sql
+      .replace(/CREATE DATABASE IF NOT EXISTS[^;]+;/i, '')
+      .replace(/USE\s+tpl_cricket\s*;/i, '');
+  } else if (dbName !== 'tpl_cricket' && /^[a-zA-Z0-9_]+$/.test(dbName)) {
+    sql = sql.replace(/\btpl_cricket\b/g, dbName);
+  }
+
+  const { database: _omitDb, ...baseConfig } = config;
+
+  let connection;
+  try {
+    connection = await mysql.createConnection({
+      ...baseConfig,
+      ...(skipCreateDb ? { database: dbName } : {}),
+      multipleStatements: true,
+    });
+  } catch (err) {
+    if (skipCreateDb && err.code === 'ER_BAD_DB_ERROR') {
+      sql =
+        dbName !== 'tpl_cricket' && /^[a-zA-Z0-9_]+$/.test(dbName)
+          ? rawSql.replace(/\btpl_cricket\b/g, dbName)
+          : rawSql;
+      connection = await mysql.createConnection({
+        ...baseConfig,
+        multipleStatements: true,
+      });
+    } else {
+      throw err;
+    }
+  }
 
   try {
     await connection.query(sql);
-    console.log('Database and tables initialized successfully from database/schema.sql');
+    console.log(`Database and tables initialized successfully (database: ${dbName})`);
   } finally {
     await connection.end();
   }

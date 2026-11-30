@@ -1,22 +1,53 @@
+const path = require('path');
 const mysql = require('mysql2/promise');
-require('dotenv').config();
+require('dotenv').config({ path: path.resolve(__dirname, '../../.env') });
 
-const sslConfig =
-  process.env.DB_SSL === 'true'
-    ? { ssl: { rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false' } }
-    : {};
+function parseMysqlUrl(rawUrl) {
+  if (!rawUrl) return {};
+  try {
+    const parsed = new URL(rawUrl);
+    return {
+      host: parsed.hostname || undefined,
+      port: parsed.port ? Number(parsed.port) : undefined,
+      user: parsed.username ? decodeURIComponent(parsed.username) : undefined,
+      password: parsed.password ? decodeURIComponent(parsed.password) : undefined,
+      database: parsed.pathname ? parsed.pathname.replace(/^\//, '') : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+function getDbConfig() {
+  const fromUrl = parseMysqlUrl(process.env.MYSQL_URL || process.env.DATABASE_URL);
+  const sslConfig =
+    process.env.DB_SSL === 'true'
+      ? { ssl: { rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false' } }
+      : {};
+
+  return {
+    host: process.env.DB_HOST || process.env.MYSQLHOST || fromUrl.host || 'localhost',
+    port: Number(process.env.DB_PORT || process.env.MYSQLPORT || fromUrl.port || 3306),
+    user: process.env.DB_USER || process.env.MYSQLUSER || fromUrl.user || 'root',
+    password:
+      process.env.DB_PASSWORD ??
+      process.env.MYSQLPASSWORD ??
+      fromUrl.password ??
+      '',
+    database:
+      process.env.DB_NAME || process.env.MYSQLDATABASE || fromUrl.database || 'tpl_cricket',
+    ...sslConfig,
+  };
+}
+
+const dbConfig = getDbConfig();
 
 const pool = mysql.createPool({
-  host: process.env.DB_HOST || 'localhost',
-  port: Number(process.env.DB_PORT || 3306),
-  user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || '',
-  database: process.env.DB_NAME || 'tpl_cricket',
+  ...dbConfig,
   waitForConnections: true,
   connectionLimit: 10,
   queueLimit: 0,
   dateStrings: true,
-  ...sslConfig,
 });
 
 async function query(sql, params = []) {
@@ -54,4 +85,5 @@ module.exports = {
   query,
   withTransaction,
   testConnection,
+  getDbConfig,
 };

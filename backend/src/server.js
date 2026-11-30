@@ -5,7 +5,8 @@ const cors = require('cors');
 const { Server } = require('socket.io');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 
-const { testConnection } = require('./config/database');
+const { testConnection, query } = require('./config/database');
+const initDb = require('./utils/initDb');
 const { initScoreSocket } = require('./sockets/scoreSocket');
 
 const authRoutes = require('./routes/authRoutes');
@@ -83,9 +84,26 @@ app.use((err, _req, res, _next) => {
 
 const PORT = Number(process.env.PORT || 5000);
 
+async function ensureSchemaInitialized() {
+  try {
+    const rows = await query(
+      `SELECT 1 FROM information_schema.tables
+       WHERE table_schema = DATABASE() AND table_name = 'admins'
+       LIMIT 1`
+    );
+    if (!rows.length) {
+      console.log('Admins table not found — initializing MySQL schema...');
+      await initDb();
+    }
+  } catch (err) {
+    console.error('Auto-schema check skipped:', err.message);
+  }
+}
+
 if (require.main === module) {
   server.listen(PORT, () => {
-    console.log(`TPL Backend running on http://localhost:${PORT}`);
+    console.log(`TPL Backend running on port ${PORT}`);
+    ensureSchemaInitialized();
   });
 }
 
