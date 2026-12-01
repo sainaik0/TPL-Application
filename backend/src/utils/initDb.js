@@ -4,8 +4,19 @@ const mysql = require('mysql2/promise');
 require('dotenv').config({ path: path.resolve(__dirname, '../../.env') });
 const { getDbConfig } = require('../config/database');
 
+function resolveSchemaPath() {
+  const candidates = [
+    path.resolve(__dirname, '../config/schema.sql'),
+    path.resolve(__dirname, '../../../database/schema.sql'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  throw new Error('Could not locate schema.sql in backend/src/config or database/');
+}
+
 async function initDb() {
-  const schemaPath = path.resolve(__dirname, '../../../database/schema.sql');
+  const schemaPath = resolveSchemaPath();
   const rawSql = fs.readFileSync(schemaPath, 'utf8');
   const config = getDbConfig();
   const dbName = config.database || 'tpl_cricket';
