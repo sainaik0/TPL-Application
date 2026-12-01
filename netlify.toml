@@ -1,0 +1,9 @@
+# The frontend (Vite + React) app lives in ./frontend.
+# Setting `base` here overrides the Base directory configured in the Netlify UI.
+[build]
+  base = "frontend"
+  command = "npm install --include=dev && npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
