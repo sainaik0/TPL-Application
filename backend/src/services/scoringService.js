@@ -8,6 +8,8 @@ const {
   calculateRunRate,
   calculateRequiredRunRate,
 } = require('../utils/nrrCalculator');
+const { calculateManOfTheMatch } = require('../utils/motmCalculator');
+const { recalculatePointsTable } = require('./pointsTableService');
 
 function formatDismissal(ball) {
   const type = ball.wicket_type || 'out';
@@ -280,6 +282,12 @@ async function getFullMatchState(matchId) {
     inningsDetails[inningsDetails.length - 1] ||
     null;
 
+  const autoMotm = calculateManOfTheMatch({
+    inningsDetails,
+    balls: matchBalls,
+    winnerTeamId: match.winner_team_id,
+  });
+
   return {
     match,
     playing_xi: {
@@ -292,6 +300,113 @@ async function getFullMatchState(matchId) {
     },
     innings: inningsDetails,
     active_innings: activeInnings,
+    auto_motm: autoMotm,
+  };
+}
+
+async function computeMatchMotm(matchId, winnerTeamId = null) {
+  const match = await Match.findById(matchId);
+  if (!match) return null;
+  const [inningsRows, matchBalls] = await Promise.all([
+    Innings.findByMatchId(matchId),
+    Ball.findByMatchId(matchId),
+  ]);
+  const inningsDetails = inningsRows.map((inn) => {
+    const innBalls = matchBalls.filter((b) => Number(b.innings_id) === Number(inn.id));
+    return buildInningsDetail(inn, innBalls, match.overs);
+  });
+  return calculateManOfTheMatch({
+    inningsDetails,
+    balls: matchBalls,
+    winnerTeamId: winnerTeamId ?? match.winner_team_id,
+  });
+}
+
+async function autoFinalizeMatchIfCompleted(matchId) {
+  const match = await Match.findById(matchId);
+  if (!match) return null;
+
+  const [inningsRows, matchBalls] = await Promise.all([
+    Innings.findByMatchId(matchId),
+    Ball.findByMatchId(matchId),
+  ]);
+
+  if (inningsRows.length < 2) return null;
+  const inn1 = inningsRows.find((i) => Number(i.innings_number) === 1);
+  const inn2 = inningsRows.find((i) => Number(i.innings_number) === 2);
+  if (!inn1 || !inn2 || !inn2.is_completed) return null;
+
+  const [xiRows, squadRows] = await Promise.all([
+    query('SELECT COUNT(*) AS cnt FROM playing_xi WHERE match_id = ? AND team_id = ?', [
+      matchId,
+      inn2.batting_team_id,
+    ]),
+    query('SELECT COUNT(*) AS cnt FROM players WHERE team_id = ?', [inn2.batting_team_id]),
+  ]);
+  const battingTeamSize = (xiRows[0]?.cnt || 0) > 0 ? xiRows[0].cnt : squadRows[0]?.cnt || 11;
+  const maxWickets = Math.min(10, Math.max(1, battingTeamSize - 1));
+
+  const runs1 = Number(inn1.total_runs) || 0;
+  const runs2 = Number(inn2.total_runs) || 0;
+
+  let winnerTeamId = null;
+  let resultType = 'tie';
+  let resultMargin = null;
+  let summary = 'Match tied';
+
+  if (runs2 > runs1) {
+    winnerTeamId = Number(inn2.batting_team_id);
+    resultType = 'wickets';
+    resultMargin = Math.max(1, maxWickets - (Number(inn2.total_wickets) || 0));
+    summary = `${inn2.batting_team_name} won by ${resultMargin} ${
+      resultMargin === 1 ? 'wicket' : 'wickets'
+    }`;
+  } else if (runs1 > runs2) {
+    winnerTeamId = Number(inn1.batting_team_id);
+    resultType = 'runs';
+    resultMargin = runs1 - runs2;
+    summary = `${inn1.batting_team_name} won by ${resultMargin} ${
+      resultMargin === 1 ? 'run' : 'runs'
+    }`;
+  }
+
+  const inningsDetails = inningsRows.map((inn) => {
+    const innBalls = matchBalls.filter((b) => Number(b.innings_id) === Number(inn.id));
+    return buildInningsDetail(inn, innBalls, match.overs);
+  });
+
+  const motm = calculateManOfTheMatch({
+    inningsDetails,
+    balls: matchBalls,
+    winnerTeamId,
+  });
+
+  await query(
+    `UPDATE matches
+     SET status = 'Completed',
+         winner_team_id = ?,
+         result_margin = ?,
+         result_type = ?,
+         result_summary = ?,
+         man_of_the_match = ?,
+         man_of_the_match_player_id = ?
+     WHERE id = ?`,
+    [
+      winnerTeamId,
+      resultMargin,
+      resultType,
+      summary,
+      motm?.name || null,
+      motm?.player_id || null,
+      matchId,
+    ]
+  );
+
+  const standings = await recalculatePointsTable(match.tournament_id);
+  return {
+    matchCompleted: true,
+    tournamentId: match.tournament_id,
+    standings,
   };
 }
 
@@ -643,12 +758,27 @@ async function recordBall(matchId, payload) {
     };
   });
 
+  let completionMeta = null;
+  if (resultMeta.inningsCompleted) {
+    completionMeta = await autoFinalizeMatchIfCompleted(matchId);
+  }
+
   const state = await getFullMatchState(matchId);
-  return { ...state, event_meta: resultMeta };
+  return {
+    ...state,
+    event_meta: {
+      ...resultMeta,
+      ...(completionMeta || {}),
+    },
+  };
 }
 
 async function undoLastBall(matchId) {
+  let reopenMeta = null;
   await withTransaction(async (conn) => {
+    const [matchRows] = await conn.execute('SELECT id, status, tournament_id FROM matches WHERE id = ? LIMIT 1', [matchId]);
+    const currentMatch = matchRows[0];
+
     const [ballRows] = await conn.execute(
       `SELECT b.*, i.innings_number
        FROM balls b
@@ -712,10 +842,33 @@ async function undoLastBall(matchId) {
     );
 
     await conn.execute('DELETE FROM balls WHERE id = ?', [lastBall.id]);
-    await conn.execute('UPDATE matches SET status = ? WHERE id = ?', ['Live', matchId]);
+    await conn.execute(
+      `UPDATE matches
+       SET status = 'Live',
+           winner_team_id = NULL,
+           result_margin = NULL,
+           result_type = NULL,
+           result_summary = NULL,
+           man_of_the_match = NULL,
+           man_of_the_match_player_id = NULL
+       WHERE id = ?`,
+      [matchId]
+    );
+
+    if (currentMatch && currentMatch.status === 'Completed') {
+      reopenMeta = {
+        matchReopened: true,
+        tournamentId: currentMatch.tournament_id,
+      };
+    }
   });
 
-  return getFullMatchState(matchId);
+  if (reopenMeta?.matchReopened) {
+    reopenMeta.standings = await recalculatePointsTable(reopenMeta.tournamentId);
+  }
+
+  const state = await getFullMatchState(matchId);
+  return reopenMeta ? { ...state, event_meta: reopenMeta } : state;
 }
 
 async function changeBowler(matchId, bowlerId) {
@@ -790,11 +943,19 @@ async function endInnings(matchId) {
     throw err;
   }
   await query('UPDATE innings SET is_completed = TRUE WHERE id = ?', [active.id]);
-  return getFullMatchState(matchId);
+
+  let completionMeta = null;
+  if (Number(active.innings_number) === 2) {
+    completionMeta = await autoFinalizeMatchIfCompleted(matchId);
+  }
+
+  const state = await getFullMatchState(matchId);
+  return completionMeta ? { ...state, event_meta: completionMeta } : state;
 }
 
 module.exports = {
   getFullMatchState,
+  computeMatchMotm,
   startInnings,
   recordBall,
   undoLastBall,

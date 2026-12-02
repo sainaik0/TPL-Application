@@ -3,7 +3,7 @@ import { useOutletContext } from 'react-router-dom';
 import Header from '../../components/common/Header';
 import Loader from '../../components/common/Loader';
 import { matchService } from '../../services/matchService';
-import { playerService } from '../../services/playerService';
+import { scoreService } from '../../services/scoreService';
 
 function formatResultLine(m) {
   const inn1 = m.innings?.[0];
@@ -23,14 +23,13 @@ function formatResultLine(m) {
 export default function MatchResults() {
   const { tournamentSubtitle, liveMatch, refreshHeader } = useOutletContext();
   const [matches, setMatches] = useState([]);
-  const [matchPlayers, setMatchPlayers] = useState([]);
+  const [autoMotm, setAutoMotm] = useState(null);
   const [loading, setLoading] = useState(true);
 
   const [selectedMatchId, setSelectedMatchId] = useState('');
   const [winnerTeamId, setWinnerTeamId] = useState('');
   const [resultMargin, setResultMargin] = useState('');
   const [resultType, setResultType] = useState('runs');
-  const [manOfTheMatch, setManOfTheMatch] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -62,7 +61,6 @@ export default function MatchResults() {
 
   useEffect(() => {
     if (!selectedMatch) return;
-    // Auto-suggest winner & margin if 2 innings are scored
     const inn1 = selectedMatch.innings?.[0];
     const inn2 = selectedMatch.innings?.[1];
     if (inn1 && inn2) {
@@ -84,16 +82,13 @@ export default function MatchResults() {
       setResultType(selectedMatch.result_type || 'runs');
       setResultMargin(selectedMatch.result_margin ? String(selectedMatch.result_margin) : '');
     }
-    setManOfTheMatch(selectedMatch.man_of_the_match || '');
 
-    Promise.all([
-      playerService.list({ teamId: selectedMatch.team_a_id }),
-      playerService.list({ teamId: selectedMatch.team_b_id }),
-    ])
-      .then(([aRes, bRes]) => {
-        setMatchPlayers([...(aRes.players || []), ...(bRes.players || [])]);
+    scoreService
+      .getMatchState(selectedMatch.id)
+      .then((state) => {
+        setAutoMotm(state?.auto_motm || null);
       })
-      .catch(() => setMatchPlayers([]));
+      .catch(() => setAutoMotm(null));
   }, [selectedMatch]);
 
   const handlePublish = async (e) => {
@@ -103,17 +98,21 @@ export default function MatchResults() {
     setError('');
     setMessage('');
     try {
-      await matchService.declareResult(selectedMatchId, {
+      const res = await matchService.declareResult(selectedMatchId, {
         winnerTeamId: ['tie', 'no_result'].includes(resultType) ? null : Number(winnerTeamId),
         resultMargin: ['tie', 'no_result', 'super_over'].includes(resultType)
           ? null
           : Number(resultMargin || 0),
         resultType,
-        manOfTheMatch,
       });
+      if (res?.auto_motm) setAutoMotm(res.auto_motm);
       await loadMatches();
       await refreshHeader();
-      setMessage('Match result published and points table updated.');
+      setMessage(
+        res?.match?.man_of_the_match
+          ? `Match result published. Man of the Match automatically awarded to ${res.match.man_of_the_match}.`
+          : 'Match result published and points table updated.'
+      );
     } catch (err) {
       setError(err.message);
     } finally {
@@ -124,6 +123,11 @@ export default function MatchResults() {
   const declaredResults = matches
     .filter((m) => m.status === 'Completed' || m.status === 'No Result')
     .sort((a, b) => b.match_number - a.match_number || b.id - a.id);
+
+  const displayMotmName =
+    resultType === 'no_result'
+      ? 'Not applicable (No Result)'
+      : autoMotm?.name || selectedMatch?.man_of_the_match || 'No performance recorded yet';
 
   return (
     <div>
@@ -228,23 +232,21 @@ export default function MatchResults() {
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-[#2E3A33] mb-1.5">
-                    Man of the Match
-                  </label>
-                  <input
-                    type="text"
-                    list="motm-players"
-                    value={manOfTheMatch}
-                    onChange={(e) => setManOfTheMatch(e.target.value)}
-                    placeholder="Player name"
-                    className="w-full bg-white border border-[#D8DDD8] rounded-xl px-3.5 py-2.5 text-sm"
-                  />
-                  <datalist id="motm-players">
-                    {matchPlayers.map((p) => (
-                      <option key={p.id} value={p.name} />
-                    ))}
-                  </datalist>
+                <div className="rounded-xl bg-[#F5F7F3] border border-[#DCE3DA] px-4 py-3">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="text-xs font-semibold text-[#2E3A33]">
+                      Man of the Match
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-[#E2F0E8] text-[#1A5E3B] text-[10px] font-bold uppercase tracking-wider">
+                      Auto by performance
+                    </span>
+                  </div>
+                  <p className="text-sm font-bold text-[#141C17]">{displayMotmName}</p>
+                  {resultType !== 'no_result' && autoMotm?.summary && (
+                    <p className="text-xs text-[#606D64] mt-0.5">
+                      Performance: {autoMotm.summary}
+                    </p>
+                  )}
                 </div>
 
                 <button

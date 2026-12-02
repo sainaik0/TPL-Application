@@ -6,6 +6,7 @@ const Player = require('../models/Player');
 const Innings = require('../models/Innings');
 const { ballsToOvers, calculateRunRate } = require('../utils/nrrCalculator');
 const { recalculatePointsTable } = require('../services/pointsTableService');
+const scoringService = require('../services/scoringService');
 const { emitMatchStatusChanged, emitPointsUpdate } = require('../sockets/scoreSocket');
 
 async function attachInningsToMatches(matches) {
@@ -234,19 +235,11 @@ async function declareResult(req, res, next) {
       winnerTeamId = null,
       resultMargin = null,
       resultType = 'runs',
-      manOfTheMatch = null,
-      manOfTheMatchPlayerId = null,
     } = req.body;
 
     let status = 'Completed';
     let resolvedWinnerId = winnerTeamId ? Number(winnerTeamId) : null;
     let resolvedMargin = resultMargin !== null && resultMargin !== '' ? Number(resultMargin) : null;
-    let resolvedMotm = manOfTheMatch ? String(manOfTheMatch).trim() : null;
-
-    if (manOfTheMatchPlayerId) {
-      const player = await Player.findById(manOfTheMatchPlayerId);
-      if (player) resolvedMotm = player.name;
-    }
 
     let summary = '';
     if (resultType === 'no_result') {
@@ -275,6 +268,13 @@ async function declareResult(req, res, next) {
       }
     }
 
+    const autoMotm =
+      resultType === 'no_result'
+        ? null
+        : await scoringService.computeMatchMotm(match.id, resolvedWinnerId);
+    const resolvedMotm = autoMotm?.name || null;
+    const resolvedMotmPlayerId = autoMotm?.player_id || null;
+
     await query(
       `UPDATE matches
        SET status = ?, winner_team_id = ?, result_margin = ?, result_type = ?,
@@ -287,7 +287,7 @@ async function declareResult(req, res, next) {
         resultType,
         summary,
         resolvedMotm,
-        manOfTheMatchPlayerId ? Number(manOfTheMatchPlayerId) : null,
+        resolvedMotmPlayerId,
         match.id,
       ]
     );
@@ -299,7 +299,7 @@ async function declareResult(req, res, next) {
     emitPointsUpdate(match.tournament_id, standings);
     emitMatchStatusChanged({ matchId: match.id, status });
 
-    res.json({ match: updatedMatch, standings });
+    res.json({ match: updatedMatch, standings, auto_motm: autoMotm });
   } catch (err) {
     next(err);
   }

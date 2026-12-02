@@ -1,5 +1,19 @@
 const scoringService = require('../services/scoringService');
-const { emitMatchUpdate, emitMatchStatusChanged } = require('../sockets/scoreSocket');
+const {
+  emitMatchUpdate,
+  emitMatchStatusChanged,
+  emitPointsUpdate,
+} = require('../sockets/scoreSocket');
+
+function emitCompletionEventsIfNeeded(matchId, state) {
+  const meta = state?.event_meta;
+  if (meta?.matchCompleted || meta?.matchReopened) {
+    emitMatchStatusChanged({ matchId: Number(matchId), status: state.match.status });
+    if (meta.tournamentId && meta.standings) {
+      emitPointsUpdate(meta.tournamentId, meta.standings);
+    }
+  }
+}
 
 async function getMatchState(req, res, next) {
   try {
@@ -28,6 +42,7 @@ async function recordBall(req, res, next) {
   try {
     const state = await scoringService.recordBall(req.params.matchId, req.body);
     emitMatchUpdate(req.params.matchId, state);
+    emitCompletionEventsIfNeeded(req.params.matchId, state);
     res.json(state);
   } catch (err) {
     next(err);
@@ -38,6 +53,7 @@ async function undoBall(req, res, next) {
   try {
     const state = await scoringService.undoLastBall(req.params.matchId);
     emitMatchUpdate(req.params.matchId, state);
+    emitCompletionEventsIfNeeded(req.params.matchId, state);
     res.json(state);
   } catch (err) {
     next(err);
@@ -82,6 +98,7 @@ async function endInnings(req, res, next) {
   try {
     const state = await scoringService.endInnings(req.params.matchId);
     emitMatchUpdate(req.params.matchId, state);
+    emitCompletionEventsIfNeeded(req.params.matchId, state);
     res.json(state);
   } catch (err) {
     next(err);

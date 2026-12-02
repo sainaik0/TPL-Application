@@ -573,16 +573,26 @@ export default function LiveScoring() {
             {/* Banner if match innings completed */}
             {matchFinished && (
               <div className="bg-[#E2F0E8] border border-[#B2D5C0] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-                <p className="text-sm font-semibold text-[#144D31]">
-                  {match.status === 'Completed'
-                    ? `Match Completed: ${match.result_summary}`
-                    : 'Both innings completed! Ready to publish official result.'}
-                </p>
+                <div>
+                  <p className="text-sm font-semibold text-[#144D31]">
+                    {match.status === 'Completed'
+                      ? `Match Completed: ${match.result_summary}`
+                      : 'Both innings completed! Ready to publish official result.'}
+                  </p>
+                  {match.status === 'Completed' && match.man_of_the_match && (
+                    <p className="text-xs font-bold text-[#0E3B25] mt-1">
+                      Man of the Match (Auto): {match.man_of_the_match}
+                      {matchState?.auto_motm?.summary
+                        ? ` (${matchState.auto_motm.summary})`
+                        : ''}
+                    </p>
+                  )}
+                </div>
                 <Link
                   to="/admin/match-results"
                   className="px-4 py-2 rounded-xl bg-[#165336] text-white text-xs font-semibold hover:bg-[#0E3B25]"
                 >
-                  Declare match result
+                  {match.status === 'Completed' ? 'View match results' : 'Declare match result'}
                 </Link>
               </div>
             )}
