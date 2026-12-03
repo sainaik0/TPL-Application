@@ -193,3 +193,11 @@ CREATE TABLE IF NOT EXISTS points_table (
   CONSTRAINT fk_points_team FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE,
   UNIQUE KEY uq_points_team (tournament_id, team_id)
 ) ENGINE=InnoDB;
+
+-- 10. Admin Login Attempts (4 wrong attempts -> 5-minute lockout)
+CREATE TABLE IF NOT EXISTS login_attempts (
+  attempt_key VARCHAR(160) PRIMARY KEY,
+  failed_attempts INT NOT NULL DEFAULT 0,
+  locked_until DATETIME DEFAULT NULL,
+  last_attempt_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB;

@@ -7,6 +7,7 @@ require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 
 const { testConnection, query } = require('./config/database');
 const initDb = require('./utils/initDb');
+const LoginAttempt = require('./models/LoginAttempt');
 const { initScoreSocket } = require('./sockets/scoreSocket');
 
 const authRoutes = require('./routes/authRoutes');
@@ -18,6 +19,7 @@ const scoreRoutes = require('./routes/scoreRoutes');
 const reportRoutes = require('./routes/reportRoutes');
 
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 
 const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:5173')
@@ -94,6 +96,8 @@ async function ensureSchemaInitialized() {
     if (!rows.length) {
       console.log('Admins table not found — initializing MySQL schema...');
       await initDb();
+    } else {
+      await LoginAttempt.ensureTable();
     }
   } catch (err) {
     console.error('Auto-schema check skipped:', err.message);

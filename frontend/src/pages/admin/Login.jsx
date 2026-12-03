@@ -1,8 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import CricketBallLogo from '../../components/common/CricketBallLogo';
+import CricketAnimatedBg from '../../components/common/CricketAnimatedBg';
 import { useAuth } from '../../context/AuthContext';
+import { authService } from '../../services/authService';
 import { matchService } from '../../services/matchService';
+
+function formatLockTimer(totalSeconds) {
+  const safe = Math.max(0, Number(totalSeconds) || 0);
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
 
 export default function Login() {
   const {
@@ -21,6 +30,7 @@ export default function Login() {
   const [keepSignedIn, setKeepSignedIn] = useState(true);
   const [showForgotHelp, setShowForgotHelp] = useState(false);
   const [error, setError] = useState('');
+  const [lockSeconds, setLockSeconds] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [publicStats, setPublicStats] = useState({
     teams: 0,
@@ -42,6 +52,32 @@ export default function Login() {
   }, []);
 
   useEffect(() => {
+    if (needsSetup) return;
+    authService
+      .getLoginStatus(username)
+      .then((res) => {
+        if (res?.locked && res.retryAfterSeconds > 0) {
+          setLockSeconds(res.retryAfterSeconds);
+        }
+      })
+      .catch(() => {});
+  }, [needsSetup]);
+
+  useEffect(() => {
+    if (lockSeconds <= 0) return;
+    const timer = setInterval(() => {
+      setLockSeconds((prev) => {
+        if (prev <= 1) {
+          setError('');
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [lockSeconds]);
+
+  useEffect(() => {
     matchService
       .getPublicSummary()
       .then((res) => {
@@ -55,8 +91,11 @@ export default function Login() {
       .catch(() => {});
   }, []);
 
+  const isLocked = lockSeconds > 0 && !needsSetup;
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isLocked) return;
     setError('');
     setSubmitting(true);
     try {
@@ -67,6 +106,9 @@ export default function Login() {
       }
       navigate('/admin/dashboard', { replace: true });
     } catch (err) {
+      if (err?.data?.locked && err.data.retryAfterSeconds > 0) {
+        setLockSeconds(err.data.retryAfterSeconds);
+      }
       setError(err.message);
     } finally {
       setSubmitting(false);
@@ -76,29 +118,31 @@ export default function Login() {
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-2">
       {/* Left dark green branding panel */}
-      <div className="bg-[#0E3B25] text-white px-8 py-8 sm:px-14 sm:py-10 flex flex-col justify-between min-h-[300px] lg:min-h-screen">
-        <div className="flex items-center gap-3">
+      <div className="relative overflow-hidden bg-[#0E3B25] text-white px-8 py-8 sm:px-14 sm:py-10 flex flex-col justify-between min-h-[300px] lg:min-h-screen">
+        <CricketAnimatedBg variant="login" />
+
+        <div className="relative z-10 flex items-center gap-3">
           <CricketBallLogo size={30} />
           <span className="font-display text-xl font-extrabold tracking-wider uppercase">
             TPL
           </span>
         </div>
 
-        <div className="my-6 lg:my-8 max-w-lg">
-          <h1 className="font-display text-5xl sm:text-6xl font-extrabold uppercase tracking-tight leading-[0.96] text-white">
+        <div className="relative z-10 my-6 lg:my-8 max-w-lg">
+          <h1 className="font-display text-5xl sm:text-6xl font-extrabold uppercase tracking-tight leading-[0.96] text-white drop-shadow-xs">
             TAL
             <br />
             PREMIER
             <br />
             LEAGUE
           </h1>
-          <p className="mt-5 text-[#C7DBD0] text-sm sm:text-base leading-relaxed max-w-md">
+          <p className="mt-5 text-[#D5E6DC] text-sm sm:text-base leading-relaxed max-w-md">
             Control room for {publicStats.tournamentName}. Set up teams, schedule matches and
             score every ball live for the fans in the stands and at home.
           </p>
         </div>
 
-        <div className="flex items-center gap-10 sm:gap-14 pt-2">
+        <div className="relative z-10 flex items-center gap-10 sm:gap-14 pt-2">
           <div>
             <p className="font-display text-3xl sm:text-4xl font-extrabold tabular-nums">
               {publicStats.teams}
@@ -138,10 +182,16 @@ export default function Login() {
               : 'Only tournament organisers can score matches and edit teams.'}
           </p>
 
-          {(connectionError || error) && (
+          {(connectionError || error || isLocked) && (
             <div className="mb-4 px-4 py-3 rounded-xl bg-[#FCE7E6] border border-[#F5C2BF] text-[#9E241E] text-sm font-medium flex items-center justify-between gap-3">
-              <span>{error || connectionError}</span>
-              {connectionError && (
+              <span>
+                {isLocked
+                  ? `Too many wrong password attempts. Login locked for ${formatLockTimer(
+                      lockSeconds
+                    )}.`
+                  : error || connectionError}
+              </span>
+              {connectionError && !isLocked && (
                 <button
                   type="button"
                   onClick={refreshAuth}
@@ -178,12 +228,13 @@ export default function Login() {
               <input
                 type="text"
                 required
+                disabled={isLocked}
                 name="tpl_admin_username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="admin.tpl"
                 autoComplete={needsSetup ? 'off' : 'username'}
-                className="w-full bg-white border border-[#D8DDD8] rounded-xl px-4 py-3 text-sm text-[#141C17] placeholder-[#98A39B] focus:outline-none focus:border-[#165336] focus:ring-2 focus:ring-[#165336]/15"
+                className="w-full bg-white border border-[#D8DDD8] rounded-xl px-4 py-3 text-sm text-[#141C17] placeholder-[#98A39B] focus:outline-none focus:border-[#165336] focus:ring-2 focus:ring-[#165336]/15 disabled:bg-[#EFF1EC] disabled:opacity-70"
               />
             </div>
 
@@ -194,11 +245,12 @@ export default function Login() {
               <input
                 type="password"
                 required
+                disabled={isLocked}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••••••"
                 autoComplete={needsSetup ? 'new-password' : 'current-password'}
-                className="w-full bg-white border border-[#D8DDD8] rounded-xl px-4 py-3 text-sm text-[#141C17] placeholder-[#98A39B] focus:outline-none focus:border-[#165336] focus:ring-2 focus:ring-[#165336]/15"
+                className="w-full bg-white border border-[#D8DDD8] rounded-xl px-4 py-3 text-sm text-[#141C17] placeholder-[#98A39B] focus:outline-none focus:border-[#165336] focus:ring-2 focus:ring-[#165336]/15 disabled:bg-[#EFF1EC] disabled:opacity-70"
               />
             </div>
 
@@ -234,10 +286,12 @@ export default function Login() {
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || isLocked}
               className="w-full bg-[#165336] hover:bg-[#0E3B25] disabled:opacity-60 text-white font-semibold text-sm py-3.5 rounded-xl transition-colors cursor-pointer mt-2"
             >
-              {submitting
+              {isLocked
+                ? `Locked (${formatLockTimer(lockSeconds)})`
+                : submitting
                 ? 'Please wait...'
                 : needsSetup
                 ? 'Create admin & enter panel'

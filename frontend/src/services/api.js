@@ -39,7 +39,10 @@ api.interceptors.response.use(
   (error) => {
     const message =
       error?.response?.data?.message || error.message || 'Something went wrong.';
-    return Promise.reject(new Error(message));
+    const wrapped = new Error(message);
+    wrapped.status = error?.response?.status || null;
+    wrapped.data = error?.response?.data || null;
+    return Promise.reject(wrapped);
   }
 );
 

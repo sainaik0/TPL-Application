@@ -16,3 +16,61 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+@keyframes tplKenBurns {
+  0% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.08) translate3d(-1.5%, -1%, 0);
+  }
+  100% {
+    transform: scale(1.04) translate3d(1.5%, 1%, 0);
+  }
+}
+
+@keyframes tplFloatSlow {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-10px) rotate(8deg);
+  }
+}
+
+@keyframes tplSpinSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes tplLightSweep {
+  0%, 100% {
+    opacity: 0.28;
+    transform: translateX(-8%) scale(1);
+  }
+  50% {
+    opacity: 0.52;
+    transform: translateX(8%) scale(1.08);
+  }
+}
+
+.tpl-ken-burns {
+  animation: tplKenBurns 24s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.tpl-float-slow {
+  animation: tplFloatSlow 7s ease-in-out infinite;
+}
+
+.tpl-spin-slow {
+  animation: tplSpinSlow 42s linear infinite;
+}
+
+.tpl-light-sweep {
+  animation: tplLightSweep 9s ease-in-out infinite;
+}

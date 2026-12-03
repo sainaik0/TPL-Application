@@ -1,6 +1,6 @@
 import React from 'react';
 
-export default function CricketBallLogo({ size = 34 }) {
+export default function CricketBallLogo({ size = 40 }) {
   return (
     <img
       src="/logos/tpl-logo.jpg"

@@ -1,6 +1,8 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const Admin = require('../models/Admin');
+const LoginAttempt = require('../models/LoginAttempt');
+const { formatRemainingDuration } = require('../utils/loginRateLimit');
 
 function signToken(admin, keepSignedIn = false) {
   const secret = process.env.JWT_SECRET || 'tpl_premier_league_super_secret_key';
@@ -14,10 +16,42 @@ function signToken(admin, keepSignedIn = false) {
   );
 }
 
+function getClientIp(req) {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim();
+  }
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+function buildLoginAttemptKeys(req, username) {
+  const ip = getClientIp(req);
+  const cleanUser = String(username || '').trim().toLowerCase();
+  const keys = [`ip:${ip}`];
+  if (cleanUser) {
+    keys.push(`user:${cleanUser}`);
+  }
+  return keys;
+}
+
 async function setupStatus(_req, res, next) {
   try {
     const count = await Admin.count();
     res.json({ needsSetup: count === 0 });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function loginStatus(req, res, next) {
+  try {
+    const keys = buildLoginAttemptKeys(req, req.query.username);
+    const lockInfo = await LoginAttempt.checkLock(keys);
+    res.json({
+      locked: lockInfo.isLocked,
+      retryAfterSeconds: lockInfo.retryAfterSeconds,
+      lockedUntil: lockInfo.lockedUntil,
+    });
   } catch (err) {
     next(err);
   }
@@ -66,15 +100,50 @@ async function login(req, res, next) {
       return res.status(400).json({ message: 'Username and password are required.' });
     }
 
-    const admin = await Admin.findByUsername(String(username).trim());
-    if (!admin) {
-      return res.status(401).json({ message: 'Invalid username or password.' });
+    const attemptKeys = buildLoginAttemptKeys(req, username);
+    const existingLock = await LoginAttempt.checkLock(attemptKeys);
+    if (existingLock.isLocked) {
+      res.set('Retry-After', String(existingLock.retryAfterSeconds));
+      return res.status(429).json({
+        message: `Too many wrong password attempts. Login is locked for ${formatRemainingDuration(
+          existingLock.retryAfterSeconds
+        )}.`,
+        locked: true,
+        retryAfterSeconds: existingLock.retryAfterSeconds,
+        lockedUntil: existingLock.lockedUntil,
+        remainingAttempts: 0,
+      });
     }
 
-    const isMatch = await bcrypt.compare(String(password), admin.password_hash);
-    if (!isMatch) {
-      return res.status(401).json({ message: 'Invalid username or password.' });
+    const admin = await Admin.findByUsername(String(username).trim());
+    const isMatch = admin
+      ? await bcrypt.compare(String(password), admin.password_hash)
+      : false;
+
+    if (!admin || !isMatch) {
+      const failure = await LoginAttempt.recordFailure(attemptKeys);
+      if (failure.locked) {
+        res.set('Retry-After', String(failure.retryAfterSeconds));
+        return res.status(429).json({
+          message:
+            'Too many wrong password attempts (4/4). Admin login is locked for 5 minutes.',
+          locked: true,
+          retryAfterSeconds: failure.retryAfterSeconds,
+          lockedUntil: failure.lockedUntil,
+          remainingAttempts: 0,
+        });
+      }
+
+      return res.status(401).json({
+        message: `Invalid username or password. ${failure.remainingAttempts} ${
+          failure.remainingAttempts === 1 ? 'attempt' : 'attempts'
+        } remaining before 5-minute lock.`,
+        locked: false,
+        remainingAttempts: failure.remainingAttempts,
+      });
     }
+
+    await LoginAttempt.clear(attemptKeys);
 
     const token = signToken(admin, Boolean(keepSignedIn));
     const { password_hash: _removed, ...safeAdmin } = admin;
@@ -99,12 +168,41 @@ async function changePassword(req, res, next) {
       return res.status(400).json({ message: 'New password must be at least 6 characters.' });
     }
 
+    const cpKeys = [`cp_user:${req.admin.id}`];
+    const existingLock = await LoginAttempt.checkLock(cpKeys);
+    if (existingLock.isLocked) {
+      res.set('Retry-After', String(existingLock.retryAfterSeconds));
+      return res.status(429).json({
+        message: `Too many wrong password attempts. Try again in ${formatRemainingDuration(
+          existingLock.retryAfterSeconds
+        )}.`,
+        locked: true,
+        retryAfterSeconds: existingLock.retryAfterSeconds,
+        lockedUntil: existingLock.lockedUntil,
+      });
+    }
+
     const adminWithPass = await Admin.findWithPasswordById(req.admin.id);
     const matches = await bcrypt.compare(String(currentPassword), adminWithPass.password_hash);
     if (!matches) {
-      return res.status(400).json({ message: 'Current password is incorrect.' });
+      const failure = await LoginAttempt.recordFailure(cpKeys);
+      if (failure.locked) {
+        res.set('Retry-After', String(failure.retryAfterSeconds));
+        return res.status(429).json({
+          message: 'Too many incorrect password attempts. Locked for 5 minutes.',
+          locked: true,
+          retryAfterSeconds: failure.retryAfterSeconds,
+          lockedUntil: failure.lockedUntil,
+        });
+      }
+      return res.status(400).json({
+        message: `Current password is incorrect. ${failure.remainingAttempts} ${
+          failure.remainingAttempts === 1 ? 'attempt' : 'attempts'
+        } remaining.`,
+      });
     }
 
+    await LoginAttempt.clear(cpKeys);
     const hash = await bcrypt.hash(String(newPassword), 10);
     await Admin.updatePassword(req.admin.id, hash);
     res.json({ message: 'Password updated successfully.' });
@@ -115,6 +213,7 @@ async function changePassword(req, res, next) {
 
 module.exports = {
   setupStatus,
+  loginStatus,
   registerInitialAdmin,
   login,
   me,

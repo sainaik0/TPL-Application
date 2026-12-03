@@ -59,7 +59,7 @@ export default function AdminLayout() {
 
   const SidebarContent = (
     <div className="flex flex-col h-full bg-[#0E3B25] text-white w-60 select-none">
-      <div className="px-5 pt-6 pb-5 flex items-center gap-3">
+      <div className="px-5 pt-5 pb-4 flex items-center gap-3">
         <CricketBallLogo size={34} />
         <div>
           <p className="font-display text-lg font-extrabold tracking-wide uppercase leading-none">
@@ -71,14 +71,14 @@ export default function AdminLayout() {
         </div>
       </div>
 
-      <nav className="flex-1 px-3 space-y-1 overflow-y-auto">
+      <nav className="flex-1 px-3 space-y-0.5 overflow-y-auto">
         {NAV_ITEMS.map((item) => (
           <NavLink
             key={item.to}
             to={item.to}
             onClick={() => setSidebarOpen(false)}
             className={({ isActive }) =>
-              `flex items-center justify-between px-4 py-2.5 rounded-xl text-[13.5px] font-medium transition-colors ${
+              `flex items-center justify-between px-4 py-2 rounded-xl text-[13.5px] font-medium transition-colors ${
                 isActive
                   ? 'bg-white text-[#0E3B25] font-semibold shadow-xs'
                   : 'text-[#D6E4DB] hover:bg-white/10 hover:text-white'
@@ -93,7 +93,7 @@ export default function AdminLayout() {
         ))}
       </nav>
 
-      <div className="px-5 py-5 border-t border-white/10 space-y-3">
+      <div className="px-5 py-4 border-t border-white/10 space-y-2.5">
         <div className="flex items-center gap-3">
           <div className="w-9 h-9 rounded-full bg-[#D63A30] flex items-center justify-center text-xs font-bold text-white shrink-0">
             {getInitials(admin?.full_name || admin?.username || 'AD')}

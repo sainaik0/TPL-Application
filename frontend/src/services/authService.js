@@ -5,6 +5,11 @@ export const authService = {
     const { data } = await api.get('/auth/setup-status');
     return data;
   },
+  async getLoginStatus(username = '') {
+    const params = username ? { username } : {};
+    const { data } = await api.get('/auth/login-status', { params });
+    return data;
+  },
   async setupInitialAdmin(payload) {
     const { data } = await api.post('/auth/setup', payload);
     return data;

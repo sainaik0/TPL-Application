@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import Loader from '../../components/common/Loader';
 import TeamBadge from '../../components/common/TeamBadge';
+import CricketAnimatedBg from '../../components/common/CricketAnimatedBg';
 import { matchService } from '../../services/matchService';
 import { scoreService } from '../../services/scoreService';
 import { useLiveScore } from '../../hooks/useLiveScore';
@@ -53,8 +54,10 @@ export default function Home() {
   return (
     <div className="space-y-6">
       {/* Hero Banner */}
-      <section className="bg-[#0E3B25] text-white rounded-3xl p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-        <div className="lg:col-span-7 space-y-4">
+      <section className="relative overflow-hidden bg-[#0E3B25] text-white rounded-3xl p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+        <CricketAnimatedBg variant="hero" />
+
+        <div className="relative z-10 lg:col-span-7 space-y-4">
           <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 text-[#C8DED0] text-xs font-semibold uppercase tracking-wider">
             {tournament ? `${tournament.name} · ${tournament.format}` : 'Official Tournament Portal'}
           </span>
@@ -91,7 +94,7 @@ export default function Home() {
         </div>
 
         {/* Live Match Spotlight */}
-        <div className="lg:col-span-5 bg-white/10 border border-white/15 rounded-2xl p-5">
+        <div className="relative z-10 lg:col-span-5 bg-white/10 backdrop-blur-xs border border-white/15 rounded-2xl p-5">
           {liveMatch ? (
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-2">
