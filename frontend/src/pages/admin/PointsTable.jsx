@@ -42,6 +42,12 @@ export default function PointsTable() {
     loadPoints(tournamentId);
   }, [loadPoints, tournamentId]);
 
+  useEffect(() => {
+    const onSynced = () => loadPoints(tournamentId);
+    window.addEventListener('tpl-offline-synced', onSynced);
+    return () => window.removeEventListener('tpl-offline-synced', onSynced);
+  }, [loadPoints, tournamentId]);
+
   useLiveScore({
     onPointsUpdate: () => loadPoints(tournamentId),
   });

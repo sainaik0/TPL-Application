@@ -103,6 +103,15 @@ export default function LiveScoring() {
     }
   }, [selectedMatchId, loadState]);
 
+  useEffect(() => {
+    const onSynced = () => {
+      loadMatches();
+      if (selectedMatchId) loadState(selectedMatchId);
+    };
+    window.addEventListener('tpl-offline-synced', onSynced);
+    return () => window.removeEventListener('tpl-offline-synced', onSynced);
+  }, [loadMatches, loadState, selectedMatchId]);
+
   useLiveScore({
     matchId: selectedMatchId,
     onScoreUpdate: (payload) => {

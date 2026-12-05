@@ -1,13 +1,26 @@
-import api from './api';
+import api, { isNetworkError } from './api';
+import { offlineStore } from '../utils/offlineStore';
+
+async function cachedGet(cacheKey, requestFn) {
+  try {
+    const { data } = await requestFn();
+    await offlineStore.setCache(cacheKey, data);
+    return data;
+  } catch (err) {
+    if (isNetworkError(err)) {
+      const cached = await offlineStore.getCache(cacheKey);
+      if (cached !== null) return cached;
+    }
+    throw err;
+  }
+}
 
 export const tournamentService = {
   async list() {
-    const { data } = await api.get('/tournaments');
-    return data;
+    return cachedGet('tournaments:list', () => api.get('/tournaments'));
   },
   async getById(id) {
-    const { data } = await api.get(`/tournaments/${id}`);
-    return data;
+    return cachedGet(`tournaments:${id}`, () => api.get(`/tournaments/${id}`));
   },
   async create(payload) {
     const { data } = await api.post('/tournaments', payload);

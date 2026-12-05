@@ -57,6 +57,11 @@ export default function MatchResults() {
     loadMatches();
   }, [loadMatches]);
 
+  useEffect(() => {
+    window.addEventListener('tpl-offline-synced', loadMatches);
+    return () => window.removeEventListener('tpl-offline-synced', loadMatches);
+  }, [loadMatches]);
+
   const selectedMatch = matches.find((m) => String(m.id) === String(selectedMatchId)) || null;
 
   useEffect(() => {
@@ -109,7 +114,9 @@ export default function MatchResults() {
       await loadMatches();
       await refreshHeader();
       setMessage(
-        res?.match?.man_of_the_match
+        res?._offlineQueued
+          ? 'Match result saved offline — will auto-sync and finalize Man of the Match when internet returns.'
+          : res?.match?.man_of_the_match
           ? `Match result published. Man of the Match automatically awarded to ${res.match.man_of_the_match}.`
           : 'Match result published and points table updated.'
       );

@@ -1,4 +1,19 @@
-import api from './api';
+import api, { isNetworkError } from './api';
+import { offlineStore } from '../utils/offlineStore';
+
+async function cachedGet(cacheKey, requestFn) {
+  try {
+    const { data } = await requestFn();
+    await offlineStore.setCache(cacheKey, data);
+    return data;
+  } catch (err) {
+    if (isNetworkError(err)) {
+      const cached = await offlineStore.getCache(cacheKey);
+      if (cached !== null) return cached;
+    }
+    throw err;
+  }
+}
 
 function buildTeamFormData(payload) {
   const form = new FormData();
@@ -13,12 +28,11 @@ function buildTeamFormData(payload) {
 
 export const teamService = {
   async list(params = {}) {
-    const { data } = await api.get('/teams', { params });
-    return data;
+    const key = `teams:list:${JSON.stringify(params)}`;
+    return cachedGet(key, () => api.get('/teams', { params }));
   },
   async getById(id) {
-    const { data } = await api.get(`/teams/${id}`);
-    return data;
+    return cachedGet(`teams:${id}`, () => api.get(`/teams/${id}`));
   },
   async create(payload) {
     const { data } = await api.post('/teams', buildTeamFormData(payload), {

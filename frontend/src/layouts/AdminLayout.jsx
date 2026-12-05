@@ -2,7 +2,9 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
 import CricketBallLogo from '../components/common/CricketBallLogo';
+import OfflineSyncBar from '../components/admin/OfflineSyncBar';
 import { useAuth } from '../context/AuthContext';
+import { useOffline } from '../context/OfflineContext';
 import { matchService } from '../services/matchService';
 import { useLiveScore } from '../hooks/useLiveScore';
 import { getInitials } from '../utils/formatters';
@@ -22,6 +24,7 @@ const NAV_ITEMS = [
 
 export default function AdminLayout() {
   const { admin, logout } = useAuth();
+  const { prefetchOfflineData } = useOffline();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [summary, setSummary] = useState({ activeTournament: null, liveMatches: [] });
@@ -40,6 +43,12 @@ export default function AdminLayout() {
 
   useEffect(() => {
     loadHeaderContext();
+    prefetchOfflineData();
+  }, [loadHeaderContext, prefetchOfflineData]);
+
+  useEffect(() => {
+    window.addEventListener('tpl-offline-synced', loadHeaderContext);
+    return () => window.removeEventListener('tpl-offline-synced', loadHeaderContext);
   }, [loadHeaderContext]);
 
   useLiveScore({
@@ -166,6 +175,7 @@ export default function AdminLayout() {
         </div>
 
         <main className="flex-1 p-5 sm:p-7 lg:p-8 max-w-[1440px] w-full mx-auto">
+          <OfflineSyncBar />
           <Outlet context={{ tournamentSubtitle, liveMatch, activeTournament: summary.activeTournament, refreshHeader: loadHeaderContext }} />
         </main>
       </div>

@@ -79,6 +79,15 @@ export default function TossPlayingXI() {
     }
   }, [selectedMatchId, loadMatchTossAndXI]);
 
+  useEffect(() => {
+    const onSynced = () => {
+      loadMatches();
+      if (selectedMatchId) loadMatchTossAndXI(selectedMatchId);
+    };
+    window.addEventListener('tpl-offline-synced', onSynced);
+    return () => window.removeEventListener('tpl-offline-synced', onSynced);
+  }, [loadMatches, loadMatchTossAndXI, selectedMatchId]);
+
   const togglePlayer = (teamSide, playerId) => {
     const setter = teamSide === 'A' ? setTeamASelected : setTeamBSelected;
     setter((prev) => {
@@ -100,14 +109,18 @@ export default function TossPlayingXI() {
     setError('');
     setMessage('');
     try {
-      await matchService.saveTossAndXI(selectedMatchId, {
+      const res = await matchService.saveTossAndXI(selectedMatchId, {
         tossWinnerId: Number(tossWinnerId),
         tossDecision,
         teamAPlayerIds: teamASelected,
         teamBPlayerIds: teamBSelected,
       });
       await refreshHeader();
-      setMessage('Toss and Playing XI saved successfully.');
+      setMessage(
+        res?._offlineQueued
+          ? 'Toss and Playing XI saved offline — will auto-sync when internet returns.'
+          : 'Toss and Playing XI saved successfully.'
+      );
     } catch (err) {
       setError(err.message);
     } finally {

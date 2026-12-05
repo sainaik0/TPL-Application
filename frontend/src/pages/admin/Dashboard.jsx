@@ -44,6 +44,11 @@ export default function Dashboard() {
     loadDashboard();
   }, [loadDashboard]);
 
+  useEffect(() => {
+    window.addEventListener('tpl-offline-synced', loadDashboard);
+    return () => window.removeEventListener('tpl-offline-synced', loadDashboard);
+  }, [loadDashboard]);
+
   useLiveScore({
     onScoreUpdate: loadDashboard,
     onStatusChange: loadDashboard,

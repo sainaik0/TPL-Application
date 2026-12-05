@@ -1,4 +1,19 @@
-import api from './api';
+import api, { isNetworkError } from './api';
+import { offlineStore } from '../utils/offlineStore';
+
+async function cachedGet(cacheKey, requestFn) {
+  try {
+    const { data } = await requestFn();
+    await offlineStore.setCache(cacheKey, data);
+    return data;
+  } catch (err) {
+    if (isNetworkError(err)) {
+      const cached = await offlineStore.getCache(cacheKey);
+      if (cached !== null) return cached;
+    }
+    throw err;
+  }
+}
 
 function buildPlayerFormData(payload) {
   const form = new FormData();
@@ -13,12 +28,11 @@ function buildPlayerFormData(payload) {
 
 export const playerService = {
   async list(params = {}) {
-    const { data } = await api.get('/players', { params });
-    return data;
+    const key = `players:list:${JSON.stringify(params)}`;
+    return cachedGet(key, () => api.get('/players', { params }));
   },
   async getById(id) {
-    const { data } = await api.get(`/players/${id}`);
-    return data;
+    return cachedGet(`players:${id}`, () => api.get(`/players/${id}`));
   },
   async create(payload) {
     const { data } = await api.post('/players', buildPlayerFormData(payload), {
