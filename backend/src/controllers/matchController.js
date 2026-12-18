@@ -235,19 +235,38 @@ async function declareResult(req, res, next) {
       winnerTeamId = null,
       resultMargin = null,
       resultType = 'runs',
+      manOfTheMatchPlayerId = null,
+      manOfTheMatch = null,
     } = req.body;
+
+    const inningsList = await Innings.findByMatchId(match.id);
+    const inn1 = inningsList.find((i) => Number(i.innings_number) === 1);
+    const inn2 = inningsList.find((i) => Number(i.innings_number) === 2);
 
     let status = 'Completed';
     let resolvedWinnerId = winnerTeamId ? Number(winnerTeamId) : null;
     let resolvedMargin = resultMargin !== null && resultMargin !== '' ? Number(resultMargin) : null;
+    let resolvedType = resultType;
+
+    // Compulsory chase rule: if 2nd innings fails to chase target (runs2 === runs1), bowling team wins
+    if (
+      resolvedType === 'tie' &&
+      inn1 &&
+      inn2 &&
+      Number(inn1.total_runs) === Number(inn2.total_runs)
+    ) {
+      resolvedType = 'runs';
+      resolvedWinnerId = Number(inn1.batting_team_id);
+      resolvedMargin = 1;
+    }
 
     let summary = '';
-    if (resultType === 'no_result') {
+    if (resolvedType === 'no_result') {
       status = 'No Result';
       resolvedWinnerId = null;
       resolvedMargin = null;
       summary = 'Match abandoned / No result';
-    } else if (resultType === 'tie') {
+    } else if (resolvedType === 'tie') {
       resolvedWinnerId = null;
       resolvedMargin = null;
       summary = 'Match tied';
@@ -257,10 +276,19 @@ async function declareResult(req, res, next) {
       }
       const winnerName =
         resolvedWinnerId === Number(match.team_a_id) ? match.team_a_name : match.team_b_name;
-      if (resultType === 'super_over') {
+      if (resolvedType === 'super_over') {
         summary = `${winnerName} won via Super Over`;
+      } else if (
+        resolvedType === 'runs' &&
+        inn1 &&
+        inn2 &&
+        Number(inn1.total_runs) === Number(inn2.total_runs) &&
+        Number(resolvedWinnerId) === Number(inn1.batting_team_id)
+      ) {
+        resolvedMargin = 1;
+        summary = `${winnerName} won (target ${Number(inn1.total_runs) + 1} not chased · 1 run short)`;
       } else {
-        const unit = resultType === 'wickets' ? 'wickets' : 'runs';
+        const unit = resolvedType === 'wickets' ? 'wickets' : 'runs';
         summary =
           resolvedMargin !== null
             ? `${winnerName} won by ${resolvedMargin} ${unit}`
@@ -269,11 +297,22 @@ async function declareResult(req, res, next) {
     }
 
     const autoMotm =
-      resultType === 'no_result'
+      resolvedType === 'no_result'
         ? null
         : await scoringService.computeMatchMotm(match.id, resolvedWinnerId);
-    const resolvedMotm = autoMotm?.name || null;
-    const resolvedMotmPlayerId = autoMotm?.player_id || null;
+
+    let resolvedMotm = autoMotm?.name || null;
+    let resolvedMotmPlayerId = autoMotm?.player_id || null;
+
+    if (resolvedType !== 'no_result' && manOfTheMatchPlayerId) {
+      const selectedPlayer = await Player.findById(manOfTheMatchPlayerId);
+      if (selectedPlayer) {
+        resolvedMotm = selectedPlayer.name;
+        resolvedMotmPlayerId = selectedPlayer.id;
+      }
+    } else if (resolvedType !== 'no_result' && manOfTheMatch && !resolvedMotm) {
+      resolvedMotm = String(manOfTheMatch).trim();
+    }
 
     await query(
       `UPDATE matches
@@ -284,7 +323,7 @@ async function declareResult(req, res, next) {
         status,
         resolvedWinnerId,
         resolvedMargin,
-        resultType,
+        resolvedType,
         summary,
         resolvedMotm,
         resolvedMotmPlayerId,

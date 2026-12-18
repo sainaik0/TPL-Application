@@ -30,6 +30,7 @@ export default function MatchResults() {
   const [winnerTeamId, setWinnerTeamId] = useState('');
   const [resultMargin, setResultMargin] = useState('');
   const [resultType, setResultType] = useState('runs');
+  const [selectedMotmId, setSelectedMotmId] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -66,6 +67,7 @@ export default function MatchResults() {
 
   useEffect(() => {
     if (!selectedMatch) return;
+    setSelectedMotmId('');
     const inn1 = selectedMatch.innings?.[0];
     const inn2 = selectedMatch.innings?.[1];
     if (inn1 && inn2) {
@@ -73,18 +75,18 @@ export default function MatchResults() {
         setWinnerTeamId(String(inn2.batting_team_id));
         setResultType('wickets');
         setResultMargin(String(Math.max(1, 10 - inn2.total_wickets)));
-      } else if (inn1.total_runs > inn2.total_runs) {
+      } else {
+        // Compulsory chase rule: level scores (target not chased) also award win to bowling team
+        const diff = Number(inn1.total_runs) - Number(inn2.total_runs);
         setWinnerTeamId(String(inn1.batting_team_id));
         setResultType('runs');
-        setResultMargin(String(inn1.total_runs - inn2.total_runs));
-      } else {
-        setWinnerTeamId('');
-        setResultType('tie');
-        setResultMargin('');
+        setResultMargin(String(diff > 0 ? diff : 1));
       }
     } else {
       setWinnerTeamId(String(selectedMatch.winner_team_id || selectedMatch.team_a_id));
-      setResultType(selectedMatch.result_type || 'runs');
+      setResultType(
+        selectedMatch.result_type === 'tie' ? 'runs' : selectedMatch.result_type || 'runs'
+      );
       setResultMargin(selectedMatch.result_margin ? String(selectedMatch.result_margin) : '');
     }
 
@@ -104,11 +106,13 @@ export default function MatchResults() {
     setMessage('');
     try {
       const res = await matchService.declareResult(selectedMatchId, {
-        winnerTeamId: ['tie', 'no_result'].includes(resultType) ? null : Number(winnerTeamId),
-        resultMargin: ['tie', 'no_result', 'super_over'].includes(resultType)
+        winnerTeamId: resultType === 'no_result' ? null : Number(winnerTeamId),
+        resultMargin: ['no_result', 'super_over'].includes(resultType)
           ? null
           : Number(resultMargin || 0),
         resultType,
+        manOfTheMatchPlayerId:
+          resultType === 'no_result' || !selectedMotmId ? null : Number(selectedMotmId),
       });
       if (res?.auto_motm) setAutoMotm(res.auto_motm);
       await loadMatches();
@@ -131,10 +135,20 @@ export default function MatchResults() {
     .filter((m) => m.status === 'Completed' || m.status === 'No Result')
     .sort((a, b) => b.match_number - a.match_number || b.id - a.id);
 
+  const selectedSuggestion = autoMotm?.suggestions?.find(
+    (s) => String(s.player_id) === String(selectedMotmId)
+  );
+  const activeMotm = selectedSuggestion || autoMotm;
+  const inn1Match = selectedMatch?.innings?.[0];
+  const inn2Match = selectedMatch?.innings?.[1];
+  const isCompulsoryChaseWin = Boolean(
+    inn1Match && inn2Match && Number(inn1Match.total_runs) === Number(inn2Match.total_runs)
+  );
+
   const displayMotmName =
     resultType === 'no_result'
       ? 'Not applicable (No Result)'
-      : autoMotm?.name || selectedMatch?.man_of_the_match || 'No performance recorded yet';
+      : activeMotm?.name || selectedMatch?.man_of_the_match || 'No performance recorded yet';
 
   return (
     <div>
@@ -190,7 +204,7 @@ export default function MatchResults() {
                   <select
                     value={winnerTeamId}
                     onChange={(e) => setWinnerTeamId(e.target.value)}
-                    disabled={['tie', 'no_result'].includes(resultType)}
+                    disabled={resultType === 'no_result'}
                     className="w-full bg-white border border-[#D8DDD8] rounded-xl px-3.5 py-2.5 text-sm disabled:bg-[#F3F4F0]"
                   >
                     {selectedMatch && (
@@ -214,7 +228,7 @@ export default function MatchResults() {
                     <input
                       type="number"
                       min={0}
-                      disabled={['tie', 'no_result', 'super_over'].includes(resultType)}
+                      disabled={['no_result', 'super_over'].includes(resultType)}
                       value={resultMargin}
                       onChange={(e) => setResultMargin(e.target.value)}
                       placeholder="12"
@@ -233,26 +247,69 @@ export default function MatchResults() {
                       <option value="runs">runs</option>
                       <option value="wickets">wickets</option>
                       <option value="super_over">super over</option>
-                      <option value="tie">tie</option>
                       <option value="no_result">no result</option>
                     </select>
                   </div>
                 </div>
 
-                <div className="rounded-xl bg-[#F5F7F3] border border-[#DCE3DA] px-4 py-3">
-                  <div className="flex items-center justify-between gap-2 mb-1">
+                {isCompulsoryChaseWin && inn1Match && (
+                  <div className="rounded-xl bg-[#FDF6E7] border border-[#F2DFB6] px-3.5 py-2.5 text-xs text-[#6E4D12]">
+                    Scores level ({inn1Match.total_runs} vs {inn2Match.total_runs}): chasing target{' '}
+                    {Number(inn1Match.total_runs) + 1} is compulsory, so bowling team{' '}
+                    <span className="font-semibold">{inn1Match.batting_team_name}</span> wins (1 run short).
+                  </div>
+                )}
+
+                <div className="rounded-xl bg-[#F5F7F3] border border-[#DCE3DA] px-4 py-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-[#2E3A33]">
                       Man of the Match
                     </span>
                     <span className="px-2 py-0.5 rounded-full bg-[#E2F0E8] text-[#1A5E3B] text-[10px] font-bold uppercase tracking-wider">
-                      Auto by performance
+                      Auto-suggested · Non-repeating
                     </span>
                   </div>
                   <p className="text-sm font-bold text-[#141C17]">{displayMotmName}</p>
-                  {resultType !== 'no_result' && autoMotm?.summary && (
-                    <p className="text-xs text-[#606D64] mt-0.5">
-                      Performance: {autoMotm.summary}
+                  {resultType !== 'no_result' && activeMotm?.summary && (
+                    <p className="text-xs text-[#606D64]">
+                      Performance: {activeMotm.summary} · {activeMotm.points} pts
                     </p>
+                  )}
+                  {resultType !== 'no_result' && autoMotm?.skipped_previous_winner && (
+                    <p className="text-[11px] text-[#7A5612] bg-[#FDF6E7] border border-[#F2DFB6] rounded-lg px-2.5 py-1.5">
+                      {autoMotm.skipped_previous_winner} already won Man of the Match in an earlier match, so the next top eligible performer is auto-suggested.
+                    </p>
+                  )}
+                  {resultType !== 'no_result' && autoMotm?.is_repeat && !selectedMotmId && (
+                    <p className="text-[11px] text-[#606D64]">
+                      All participating players have already won Man of the Match earlier in this tournament.
+                    </p>
+                  )}
+                  {resultType !== 'no_result' && autoMotm?.suggestions?.length > 1 && (
+                    <div className="pt-1">
+                      <label className="block text-[11px] font-semibold text-[#4B5850] mb-1">
+                        Suggested performers (previous tournament winners marked)
+                      </label>
+                      <select
+                        value={selectedMotmId}
+                        onChange={(e) => setSelectedMotmId(e.target.value)}
+                        className="w-full bg-white border border-[#D8DDD8] rounded-lg px-2.5 py-1.5 text-xs"
+                      >
+                        <option value="">
+                          Auto-suggested: {autoMotm.name} ({autoMotm.points} pts)
+                        </option>
+                        {autoMotm.suggestions.map((s) => (
+                          <option
+                            key={s.player_id}
+                            value={s.player_id}
+                            disabled={s.already_won_motm}
+                          >
+                            {s.name} · {s.points} pts ({s.summary})
+                            {s.already_won_motm ? ' — Already won MotM' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   )}
                 </div>
 

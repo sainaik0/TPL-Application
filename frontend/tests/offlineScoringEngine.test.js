@@ -111,3 +111,65 @@ test('applyTossAndXIOffline updates toss and playing XI locally', () => {
   assert.equal(updated.match.toss_decision, 'bat');
   assert.equal(updated.playingXI.length, 2);
 });
+
+test('compulsory chase rule awards win to bowling team when 2nd innings finishes 1 run short of target', () => {
+  let state = {
+    match: {
+      id: 99,
+      overs: 1,
+      status: 'Upcoming',
+      team_a_id: 10,
+      team_a_name: 'Tal Titans',
+      team_a_code: 'TT',
+      team_b_id: 20,
+      team_b_name: 'Konkan Kings',
+      team_b_code: 'KK',
+    },
+    playing_xi: {
+      team_a: [
+        { player_id: 101, name: 'A Batter 1' },
+        { player_id: 102, name: 'A Batter 2' },
+        { player_id: 103, name: 'A Bowler 1' },
+      ],
+      team_b: [
+        { player_id: 201, name: 'B Batter 1' },
+        { player_id: 202, name: 'B Batter 2' },
+        { player_id: 203, name: 'B Bowler 1' },
+      ],
+    },
+    squads: { team_a: [], team_b: [] },
+    innings: [],
+  };
+
+  state = applyStartInningsOffline(state, {
+    inningsNumber: 1,
+    battingTeamId: 10,
+    strikerId: 101,
+    nonStrikerId: 102,
+    bowlerId: 203,
+  });
+
+  for (let i = 0; i < 6; i += 1) {
+    state = applyRecordBallOffline(state, { runsOffBat: 1, extraType: 'none' });
+  }
+  assert.equal(state.innings[0].total_runs, 6);
+
+  state = applyStartInningsOffline(state, {
+    inningsNumber: 2,
+    battingTeamId: 20,
+    strikerId: 201,
+    nonStrikerId: 202,
+    bowlerId: 103,
+  });
+
+  for (let i = 0; i < 6; i += 1) {
+    state = applyRecordBallOffline(state, { runsOffBat: 1, extraType: 'none' });
+  }
+
+  assert.equal(state.innings[1].total_runs, 6);
+  assert.equal(state.match.status, 'Completed');
+  assert.equal(state.match.winner_team_id, 10);
+  assert.equal(state.match.result_type, 'runs');
+  assert.equal(state.match.result_margin, 1);
+  assert.match(state.match.result_summary, /not chased/i);
+});

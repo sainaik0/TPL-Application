@@ -490,31 +490,47 @@ export function applyRecordBallOffline(cachedState, payload) {
   active.all_out = isAllOut;
   active.is_completed = Boolean(isAllOut || oversFinished || targetReached);
 
+function finalizeSecondInningsOutcomeOffline(state, maxWickets = 10) {
+  const match = state.match;
+  const inn1 = state.innings?.[0];
+  const inn2 = state.innings?.[1];
+  if (!inn1 || !inn2 || !inn2.is_completed) return;
+
+  const runs1 = Number(inn1.total_runs) || 0;
+  const runs2 = Number(inn2.total_runs) || 0;
+
+  if (runs2 > runs1) {
+    const margin = Math.max(1, maxWickets - (Number(inn2.total_wickets) || 0));
+    match.status = 'Completed';
+    match.winner_team_id = inn2.batting_team_id;
+    match.result_type = 'wickets';
+    match.result_margin = margin;
+    match.result_summary = `${inn2.batting_team_name} won by ${margin} ${
+      margin === 1 ? 'wicket' : 'wickets'
+    }`;
+  } else if (runs1 > runs2) {
+    const margin = runs1 - runs2;
+    match.status = 'Completed';
+    match.winner_team_id = inn1.batting_team_id;
+    match.result_type = 'runs';
+    match.result_margin = margin;
+    match.result_summary = `${inn1.batting_team_name} won by ${margin} ${
+      margin === 1 ? 'run' : 'runs'
+    }`;
+  } else {
+    // Compulsory chase: equal score means chasing team fell 1 run short of target; bowling team wins
+    match.status = 'Completed';
+    match.winner_team_id = inn1.batting_team_id;
+    match.result_type = 'runs';
+    match.result_margin = 1;
+    match.result_summary = `${inn1.batting_team_name} won (target ${
+      runs1 + 1
+    } not chased · 1 run short)`;
+  }
+}
+
   if (active.is_completed && Number(active.innings_number) === 2 && state.innings[0]) {
-    const inn1 = state.innings[0];
-    if (active.total_runs > inn1.total_runs) {
-      const margin = Math.max(1, maxWickets - active.total_wickets);
-      match.status = 'Completed';
-      match.winner_team_id = active.batting_team_id;
-      match.result_type = 'wickets';
-      match.result_margin = margin;
-      match.result_summary = `${active.batting_team_name} won by ${margin} ${
-        margin === 1 ? 'wicket' : 'wickets'
-      }`;
-    } else if (inn1.total_runs > active.total_runs) {
-      const margin = inn1.total_runs - active.total_runs;
-      match.status = 'Completed';
-      match.winner_team_id = inn1.batting_team_id;
-      match.result_type = 'runs';
-      match.result_margin = margin;
-      match.result_summary = `${inn1.batting_team_name} won by ${margin} ${
-        margin === 1 ? 'run' : 'runs'
-      }`;
-    } else {
-      match.status = 'Completed';
-      match.result_type = 'tie';
-      match.result_summary = 'Match tied';
-    }
+    finalizeSecondInningsOutcomeOffline(state, maxWickets);
   }
 
   rebuildInningsDerived(active, match.overs);
@@ -616,6 +632,14 @@ export function applyEndInningsOffline(cachedState) {
   const active = state.innings?.find((i) => !i.is_completed);
   if (active) {
     active.is_completed = true;
+    if (Number(active.innings_number) === 2 && state.innings[0]) {
+      const isTeamA = Number(active.batting_team_id) === Number(state.match.team_a_id);
+      const xiCount = (isTeamA ? state.playing_xi?.team_a : state.playing_xi?.team_b)?.length || 0;
+      const squadCount = (isTeamA ? state.squads?.team_a : state.squads?.team_b)?.length || 11;
+      const teamSize = xiCount > 0 ? xiCount : squadCount;
+      const maxWickets = Math.min(10, Math.max(1, teamSize - 1));
+      finalizeSecondInningsOutcomeOffline(state, maxWickets);
+    }
     state.active_innings = getActiveInnings(state);
   }
   return state;

@@ -1,6 +1,8 @@
 /**
  * Automatic performance-based Man of the Match calculator.
- * Evaluates batting, bowling, fielding, and winning-team impact from match data.
+ * - Evaluates batting, bowling, fielding, and winning-team impact from match data.
+ * - Avoids repeating Man of the Match for players who already won it in an earlier
+ *   match of the same tournament/team, prioritizing winning-team performers.
  */
 
 function computeBattingImpact(b) {
@@ -57,7 +59,21 @@ function formatMotmSummary(p) {
   return parts.join(' · ');
 }
 
-function calculateManOfTheMatch({ inningsDetails = [], balls = [], winnerTeamId = null }) {
+function sortByImpact(a, b) {
+  if (b.points !== a.points) return b.points - a.points;
+  if (a.isWinner !== b.isWinner) return a.isWinner ? -1 : 1;
+  const impactB = b.wickets * 20 + b.runs;
+  const impactA = a.wickets * 20 + a.runs;
+  if (impactB !== impactA) return impactB - impactA;
+  return a.player_id - b.player_id;
+}
+
+function calculateManOfTheMatch({
+  inningsDetails = [],
+  balls = [],
+  winnerTeamId = null,
+  previousMotmWinners = [],
+}) {
   const players = new Map();
 
   const ensurePlayer = (playerId, name, teamId) => {
@@ -78,7 +94,6 @@ function calculateManOfTheMatch({ inningsDetails = [], balls = [], winnerTeamId 
         battingPoints: 0,
         bowlingPoints: 0,
         fieldingPoints: 0,
-        bonusPoints: 0,
         participated: false,
       });
     }
@@ -130,15 +145,29 @@ function calculateManOfTheMatch({ inningsDetails = [], balls = [], winnerTeamId 
     }
   }
 
+  const excludedIds = new Set();
+  const excludedNames = new Set();
+  for (const prev of previousMotmWinners || []) {
+    if (prev?.player_id) {
+      excludedIds.add(Number(prev.player_id));
+    } else if (prev?.name) {
+      excludedNames.add(String(prev.name).trim().toLowerCase());
+    }
+  }
+
   const candidates = Array.from(players.values())
     .filter((p) => p.participated)
     .map((p) => {
-      const isWinner = winnerTeamId && p.team_id === Number(winnerTeamId);
+      const isWinner = Boolean(winnerTeamId && p.team_id === Number(winnerTeamId));
       const winBonus = isWinner ? 10 : 0;
       const points = p.battingPoints + p.bowlingPoints + p.fieldingPoints + winBonus;
+      const alreadyWonMotm =
+        excludedIds.has(p.player_id) ||
+        excludedNames.has(String(p.name || '').trim().toLowerCase());
       return {
         ...p,
-        isWinner: Boolean(isWinner),
+        isWinner,
+        alreadyWonMotm,
         points,
         summary: formatMotmSummary(p),
       };
@@ -146,22 +175,54 @@ function calculateManOfTheMatch({ inningsDetails = [], balls = [], winnerTeamId 
 
   if (!candidates.length) return null;
 
-  candidates.sort((a, b) => {
-    if (b.points !== a.points) return b.points - a.points;
-    if (a.isWinner !== b.isWinner) return a.isWinner ? -1 : 1;
-    const impactB = b.wickets * 20 + b.runs;
-    const impactA = a.wickets * 20 + a.runs;
-    if (impactB !== impactA) return impactB - impactA;
-    return a.player_id - b.player_id;
-  });
+  const allSorted = [...candidates].sort(sortByImpact);
+  const hasWinnerTeam = Boolean(winnerTeamId);
 
-  const top = candidates[0];
+  // Priority tiers:
+  // 1) Winning team performer who has NOT previously won MotM in this tournament
+  // 2) Any match performer who has NOT previously won MotM in this tournament
+  // 3) Winning team top performer (fallback if all players already won MotM)
+  // 4) Overall top performer
+  const tier1 = hasWinnerTeam
+    ? candidates.filter((p) => p.isWinner && !p.alreadyWonMotm)
+    : [];
+  const tier2 = candidates.filter((p) => !p.alreadyWonMotm);
+  const tier3 = hasWinnerTeam ? candidates.filter((p) => p.isWinner) : [];
+
+  const chosenPool =
+    tier1.length > 0
+      ? tier1
+      : tier2.length > 0
+      ? tier2
+      : tier3.length > 0
+      ? tier3
+      : candidates;
+
+  const sortedPool = [...chosenPool].sort(sortByImpact);
+  const top = sortedPool[0];
+  const topOverall = allSorted[0];
+  const skippedPreviousWinner =
+    topOverall && topOverall.player_id !== top.player_id && topOverall.alreadyWonMotm
+      ? topOverall.name
+      : null;
+
   return {
     player_id: top.player_id,
     name: top.name,
     team_id: top.team_id,
     points: top.points,
     summary: top.summary,
+    is_repeat: top.alreadyWonMotm,
+    skipped_previous_winner: skippedPreviousWinner,
+    suggestions: allSorted.slice(0, 6).map((c) => ({
+      player_id: c.player_id,
+      name: c.name,
+      team_id: c.team_id,
+      points: c.points,
+      summary: c.summary,
+      is_winner: c.isWinner,
+      already_won_motm: c.alreadyWonMotm,
+    })),
   };
 }
 

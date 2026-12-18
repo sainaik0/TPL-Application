@@ -282,10 +282,21 @@ async function getFullMatchState(matchId) {
     inningsDetails[inningsDetails.length - 1] ||
     null;
 
+  const previousMotmWinners = await getPreviousMotmWinners(match.tournament_id, matchId);
+
+  let provisionalWinnerTeamId = match.winner_team_id;
+  if (!provisionalWinnerTeamId && inningsDetails.length === 2 && inningsDetails[1].is_completed) {
+    const r1 = Number(inningsDetails[0].total_runs) || 0;
+    const r2 = Number(inningsDetails[1].total_runs) || 0;
+    provisionalWinnerTeamId =
+      r2 > r1 ? inningsDetails[1].batting_team_id : inningsDetails[0].batting_team_id;
+  }
+
   const autoMotm = calculateManOfTheMatch({
     inningsDetails,
     balls: matchBalls,
-    winnerTeamId: match.winner_team_id,
+    winnerTeamId: provisionalWinnerTeamId,
+    previousMotmWinners,
   });
 
   return {
@@ -301,15 +312,30 @@ async function getFullMatchState(matchId) {
     innings: inningsDetails,
     active_innings: activeInnings,
     auto_motm: autoMotm,
+    previous_motm_winners: previousMotmWinners,
   };
+}
+
+async function getPreviousMotmWinners(tournamentId, excludeMatchId) {
+  if (!tournamentId) return [];
+  return query(
+    `SELECT man_of_the_match_player_id AS player_id, man_of_the_match AS name
+     FROM matches
+     WHERE tournament_id = ?
+       AND id != ?
+       AND status = 'Completed'
+       AND (man_of_the_match_player_id IS NOT NULL OR man_of_the_match IS NOT NULL)`,
+    [tournamentId, excludeMatchId]
+  );
 }
 
 async function computeMatchMotm(matchId, winnerTeamId = null) {
   const match = await Match.findById(matchId);
   if (!match) return null;
-  const [inningsRows, matchBalls] = await Promise.all([
+  const [inningsRows, matchBalls, previousMotmWinners] = await Promise.all([
     Innings.findByMatchId(matchId),
     Ball.findByMatchId(matchId),
+    getPreviousMotmWinners(match.tournament_id, matchId),
   ]);
   const inningsDetails = inningsRows.map((inn) => {
     const innBalls = matchBalls.filter((b) => Number(b.innings_id) === Number(inn.id));
@@ -319,6 +345,7 @@ async function computeMatchMotm(matchId, winnerTeamId = null) {
     inningsDetails,
     balls: matchBalls,
     winnerTeamId: winnerTeamId ?? match.winner_team_id,
+    previousMotmWinners,
   });
 }
 
@@ -326,9 +353,10 @@ async function autoFinalizeMatchIfCompleted(matchId) {
   const match = await Match.findById(matchId);
   if (!match) return null;
 
-  const [inningsRows, matchBalls] = await Promise.all([
+  const [inningsRows, matchBalls, previousMotmWinners] = await Promise.all([
     Innings.findByMatchId(matchId),
     Ball.findByMatchId(matchId),
+    getPreviousMotmWinners(match.tournament_id, matchId),
   ]);
 
   if (inningsRows.length < 2) return null;
@@ -349,10 +377,10 @@ async function autoFinalizeMatchIfCompleted(matchId) {
   const runs1 = Number(inn1.total_runs) || 0;
   const runs2 = Number(inn2.total_runs) || 0;
 
-  let winnerTeamId = null;
-  let resultType = 'tie';
-  let resultMargin = null;
-  let summary = 'Match tied';
+  let winnerTeamId = Number(inn1.batting_team_id);
+  let resultType = 'runs';
+  let resultMargin = 1;
+  let summary = `${inn1.batting_team_name} won (target ${runs1 + 1} not chased · 1 run short)`;
 
   if (runs2 > runs1) {
     winnerTeamId = Number(inn2.batting_team_id);
@@ -379,6 +407,7 @@ async function autoFinalizeMatchIfCompleted(matchId) {
     inningsDetails,
     balls: matchBalls,
     winnerTeamId,
+    previousMotmWinners,
   });
 
   await query(

@@ -43,6 +43,34 @@ test('calculateManOfTheMatch selects best performer across batting and bowling',
   assert.ok(motm.summary.includes('64* (36b)'));
 });
 
+test('calculateManOfTheMatch skips player who already won MotM in an earlier match', () => {
+  const inningsDetails = [
+    {
+      batting_team_id: 1,
+      bowling_team_id: 2,
+      batting_card: [
+        { player_id: 101, name: 'Aarav Patil', runs: 72, balls: 40, fours: 7, sixes: 3, strike_rate: '180.0', is_out: false },
+        { player_id: 102, name: 'Rohan More', runs: 38, balls: 24, fours: 4, sixes: 1, strike_rate: '158.3', is_out: true },
+      ],
+      bowling_card: [
+        { player_id: 201, name: 'Omkar Gaikwad', wickets: 1, maidens: 0, legal_balls: 24, runs: 35, economy: '8.75' },
+      ],
+    },
+  ];
+
+  const motm = calculateManOfTheMatch({
+    inningsDetails,
+    balls: [],
+    winnerTeamId: 1,
+    previousMotmWinners: [{ player_id: 101, name: 'Aarav Patil' }],
+  });
+
+  assert.equal(motm.player_id, 102);
+  assert.equal(motm.name, 'Rohan More');
+  assert.equal(motm.is_repeat, false);
+  assert.equal(motm.skipped_previous_winner, 'Aarav Patil');
+});
+
 test('calculateManOfTheMatch rewards dominant all-round or bowling spells', () => {
   const inningsDetails = [
     {
