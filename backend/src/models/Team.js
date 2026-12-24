@@ -22,6 +22,17 @@ function buildShortCode(name) {
   return String(name || 'TM').slice(0, 2).toUpperCase();
 }
 
+const TEAM_SELECT_SQL = `SELECT t.id, t.tournament_id, tr.name AS tournament_name, t.name, t.short_code,
+              t.captain_name, t.logo_url, t.badge_color, t.created_at,
+              COALESCE(pc.player_count, 0) AS player_count
+       FROM teams t
+       LEFT JOIN tournaments tr ON tr.id = t.tournament_id
+       LEFT JOIN (
+         SELECT team_id, COUNT(*) AS player_count
+         FROM players
+         GROUP BY team_id
+       ) pc ON pc.team_id = t.id`;
+
 const Team = {
   async findAll({ tournamentId = null } = {}) {
     const params = [];
@@ -31,14 +42,8 @@ const Team = {
       params.push(tournamentId);
     }
     return query(
-      `SELECT t.id, t.tournament_id, tr.name AS tournament_name, t.name, t.short_code,
-              t.captain_name, t.logo_url, t.badge_color, t.created_at,
-              COUNT(p.id) AS player_count
-       FROM teams t
-       LEFT JOIN tournaments tr ON tr.id = t.tournament_id
-       LEFT JOIN players p ON p.team_id = t.id
+      `${TEAM_SELECT_SQL}
        ${where}
-       GROUP BY t.id
        ORDER BY t.id ASC`,
       params
     );
@@ -46,14 +51,8 @@ const Team = {
 
   async findById(id) {
     const rows = await query(
-      `SELECT t.id, t.tournament_id, tr.name AS tournament_name, t.name, t.short_code,
-              t.captain_name, t.logo_url, t.badge_color, t.created_at,
-              COUNT(p.id) AS player_count
-       FROM teams t
-       LEFT JOIN tournaments tr ON tr.id = t.tournament_id
-       LEFT JOIN players p ON p.team_id = t.id
+      `${TEAM_SELECT_SQL}
        WHERE t.id = ?
-       GROUP BY t.id
        LIMIT 1`,
       [id]
     );
